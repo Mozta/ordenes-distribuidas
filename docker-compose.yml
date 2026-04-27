@@ -1,52 +1,152 @@
-version: "3.9"
-
 services:
+  # --- Base de datos ---
   postgres:
+    container_name: DB_Inventory
     image: postgres:16-alpine
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-    ports:
-      - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       retries: 5
 
+
+  postgres-notifications:
+    container_name: DB_Notification
+    image: postgres:16-alpine
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    environment:
+      POSTGRES_USER: ${NOTIFICATION_DB_USER}
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      POSTGRES_DB: ${NOTIFICATION_DB_NAME}
+    volumes:
+      - pg_notification_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NOTIFICATION_DB_USER} -d ${NOTIFICATION_DB_NAME}"]
+      interval: 5s
+      retries: 5
+
+
+  postgres-users:
+    container_name: DB_Users
+    image: postgres:16-alpine
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    environment:
+      POSTGRES_USER: ${USER_DB_USER}
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD}
+      POSTGRES_DB: ${USER_DB_NAME}
+    volumes:
+      - pg_users_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${USER_DB_USER} -d ${USER_DB_NAME}"]
+      interval: 5s
+      retries: 5
+
+
+  api-gateway:
+    container_name: api-gateway
+    build: ./api-gateway
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+
+  auth-service:
+    container_name: auth-service
+    build: ./auth-service
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    depends_on:
+      postgres-users:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+
+  # --- Servicios del sistema ---
+  writer-service:
+    build: ./writer-service
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+
+  inventory-service:
+    container_name: inventory-service
+    build: ./inventory-service
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+
+  notification-service: 
+    container_name: notification-service
+    build: ./notification-service
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    depends_on:
+      postgres-notifications:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+
+  #  --- Caché de estado ---
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    restart: on-failure
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 5
 
 
-  api-gateway:
-    build: ./api-gateway
-    ports:
-      - "8000:8000"
-    env_file: .env
-    depends_on:
-      redis:
-        condition: service_healthy
-      writer-service:
-        condition: service_started
-
-  writer-service:
-    build: ./writer-service
-    ports:
-      - "8001:8001"
-    env_file: .env
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-
+  rabbitmq:
+    container_name: rabbitmq
+    image: rabbitmq:3.13-management
+    env_file: ${ENV_FILE:-.env.dev}
+    restart: on-failure
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    
+    
 volumes:
   pg_data:
+  pg_notification_data:
+  pg_users_data:
+  
+  rabbitmq_data:
